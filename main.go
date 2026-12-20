@@ -6,10 +6,12 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	_ "embed"
+	"errors"
 	"fmt"
 	"html/template"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -18,6 +20,8 @@ import (
 
 	store "github.com/jsol/finance/store"
 	_ "modernc.org/sqlite"
+
+	sdsocket "github.com/jsol/sd_socket"
 
 	"github.com/google/uuid"
 )
@@ -83,12 +87,11 @@ type application struct {
 		username [32]byte
 		password [32]byte
 	}
-	port       int
-	templates  *template.Template
-	debug      bool
-	queries    *store.Queries
-	Users      []string
-	Incomes    map[string]int64
+	templates *template.Template
+	debug     bool
+	queries   *store.Queries
+	Users     []string
+	Incomes   map[string]int64
 }
 
 //go:embed schema.sql
@@ -426,7 +429,6 @@ func (app *application) fetchUsers(ctx context.Context) {
 
 func main() {
 	app := new(application)
-	app.port = 9091
 
 	ctx := context.Background()
 	user := os.Getenv("AUTH_USERNAME")
@@ -489,11 +491,24 @@ func main() {
 	http.HandleFunc("/import-modal", app.basicAuth(app.importModal))
 	http.HandleFunc("/", app.basicAuth(app.handler))
 
-	fmt.Println("Listening on port", app.port)
-
-	err = http.ListenAndServe(fmt.Sprintf(":%d", app.port), nil)
-	if err != nil {
-		log.Fatal("ListenAndServe: ", err)
+	// The socket systemd passes (finance.socket), else $LISTEN_PORT. Started
+	// any other way (go run, Docker), it listens on port 9091 as before.
+	l, err := sdsocket.Listener()
+	if errors.Is(err, sdsocket.ErrNoSocket) {
+		l, err = net.Listen("tcp", ":9091")
 	}
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("listening on %s", l.Addr())
 
+	// Stops gracefully on SIGTERM: requests in progress get 15 seconds.
+	srv := &http.Server{Handler: http.DefaultServeMux, ReadHeaderTimeout: 10 * time.Second}
+	err = sdsocket.Serve(srv, l, 15*time.Second)
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, sdsocket.ErrForcedShutdown) {
+		log.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		log.Print(err)
+	}
 }
