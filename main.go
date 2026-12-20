@@ -5,15 +5,17 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
-	_ "embed"
+	"embed"
 	"errors"
 	"fmt"
 	"html/template"
 	"io"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -96,6 +98,31 @@ type application struct {
 
 //go:embed schema.sql
 var ddl string
+
+// The templates are built into the binary, so it runs from any directory.
+//
+//go:embed templates/*.tmpl
+var templateFS embed.FS
+
+func parseTemplates() (*template.Template, error) {
+	return template.New("finance").Funcs(template.FuncMap{"toNormal": toNormal, "getUUID": getUUID, "toString": toString, "catToString": catToString}).ParseFS(templateFS, "templates/*.tmpl")
+}
+
+// setting reads a login setting: the systemd credential of that name
+// (LoadCredential= in finance.service) when there is one, else the
+// environment variable (for running it by hand).
+func setting(credential, env string) (string, error) {
+	if dir := os.Getenv("CREDENTIALS_DIRECTORY"); dir != "" {
+		b, err := os.ReadFile(filepath.Join(dir, credential))
+		if err == nil {
+			return strings.TrimSpace(string(b)), nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+	}
+	return os.Getenv(env), nil
+}
 
 func toString(id []byte) string {
 	uuid, err := uuid.FromBytes(id)
@@ -431,27 +458,37 @@ func main() {
 	app := new(application)
 
 	ctx := context.Background()
-	user := os.Getenv("AUTH_USERNAME")
-	password := os.Getenv("AUTH_PASSWORD")
-	database := os.Getenv("DATABASE")
+	user, err := setting("username", "AUTH_USERNAME")
+	if err != nil {
+		log.Fatal(err)
+	}
+	password, err := setting("password", "AUTH_PASSWORD")
+	if err != nil {
+		log.Fatal(err)
+	}
 	app.debug = os.Getenv("DEBUG") == "true"
 
 	if user == "" {
-		log.Fatal("basic auth username must be provided")
+		log.Fatal("basic auth username must be provided (credential username or AUTH_USERNAME)")
 	}
 
 	if password == "" {
-		log.Fatal("basic auth password must be provided")
+		log.Fatal("basic auth password must be provided (credential password or AUTH_PASSWORD)")
 	}
 
+	// $DATABASE, else finance.db in the state directory systemd provides.
+	database := os.Getenv("DATABASE")
 	if database == "" {
-		log.Fatal("DATABASE must be path to the sqlite db or :memory:")
+		if dir := os.Getenv("STATE_DIRECTORY"); dir != "" {
+			database = filepath.Join(dir, "finance.db")
+		}
+	}
+	if database == "" {
+		log.Fatal("DATABASE must be path to the sqlite db or :memory: (or run it from systemd, which sets STATE_DIRECTORY)")
 	}
 
 	app.auth.username = sha256.Sum256([]byte(user))
 	app.auth.password = sha256.Sum256([]byte(password))
-
-	var err error
 
 	db, err := sql.Open("sqlite", database)
 	if err != nil {
@@ -465,7 +502,7 @@ func main() {
 
 	app.queries = store.New(db)
 
-	app.templates, err = template.New("finance").Funcs(template.FuncMap{"toNormal": toNormal, "getUUID": getUUID, "toString": toString, "catToString": catToString}).ParseGlob("templates/*.tmpl")
+	app.templates, err = parseTemplates()
 
 	if err != nil {
 		panic(err)

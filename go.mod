@@ -3,7 +3,6 @@ module github.com/jsol/finance
 go 1.26.2
 
 require (
-	github.com/fsnotify/fsnotify v1.6.0
 	github.com/google/uuid v1.6.0
 	github.com/jsol/sd_socket v0.2.0
 	modernc.org/sqlite v1.60.1

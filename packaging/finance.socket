@@ -1,0 +1,15 @@
+[Unit]
+Description=finance web socket
+
+[Socket]
+# A Unix socket passed to finance.service (fd 3). Only root can connect until a
+# drop-in grants a group, e.g. for a reverse proxy (finance.socket.d/proxy.conf):
+#   [Socket]
+#   SocketGroup=caddy-systemd-proxy
+ListenStream=/run/finance.sock
+Accept=no
+SocketMode=0660
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

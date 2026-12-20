@@ -1,0 +1,71 @@
+[Unit]
+Description=finance: a shared household economy
+Documentation=https://github.com/jsol/finance
+Requires=finance.socket
+After=finance.socket
+
+[Service]
+# sd_socket sends READY=1 once the database is open and the listener is up.
+Type=notify
+ExecStart=/usr/bin/finance
+Restart=on-failure
+TimeoutStopSec=30
+
+# The login, each root:root 0600 (both required): HTTP basic authentication
+# for every page.
+LoadCredential=username:/etc/finance/username
+LoadCredential=password:/etc/finance/password
+# The database: /var/lib/finance/finance.db (the only writable path).
+StateDirectory=finance
+StateDirectoryMode=0700
+WorkingDirectory=%S/finance
+
+# --- Identity ---
+DynamicUser=yes
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+LockPersonality=yes
+KeyringMode=private
+
+# --- Network: none. HTTP arrives on the socket from finance.socket, and the
+# service may not bind or connect anywhere. ---
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+SocketBindDeny=any
+IPAddressDeny=any
+
+# --- Filesystem ---
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+DevicePolicy=closed
+PrivateIPC=yes
+ProtectProc=invisible
+ProcSubset=pid
+NoExecPaths=/
+ExecPaths=/usr/bin/finance
+
+# --- Kernel and namespaces ---
+PrivateUsers=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+MemoryDenyWriteExecute=yes
+
+# --- System calls ---
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target
